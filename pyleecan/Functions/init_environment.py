@@ -6,7 +6,7 @@ from logging import getLogger
 from os import makedirs
 from os.path import abspath, dirname, isdir, isfile, join, normpath, realpath
 
-from matplotlib.cm import get_cmap, register_cmap
+from matplotlib.cm import get_cmap#, register_cmap  # latter commented by Nils
 from matplotlib.colors import ListedColormap
 from matplotlib import font_manager
 from numpy import load as np_load
