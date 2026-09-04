@@ -321,8 +321,9 @@ def plot(
                 # ax.text(start_point[0], start_point[1], '+', fontsize=16, ha='center', va='center')
                 # ax.text(end_point[0], end_point[1], '-', fontsize=16, ha='center', va='center')
                 
-                ax.text(start_point_shifted_cartesian[0], start_point_shifted_cartesian[1], '+', fontsize=8, ha='center', va='center')
-                ax.text(end_point_shifted_cartesian[0], end_point_shifted_cartesian[1], '-', fontsize=12, ha='center', va='center')
+                # NILS: commented on 02.09.2026 as was raising `AttributeError: 'NoneType' object has no attribute 'text'` in /nils/conventional_propulsive_motor/conventional_propulsive_motor_definition.ipynb
+                # ax.text(start_point_shifted_cartesian[0], start_point_shifted_cartesian[1], '+', fontsize=8, ha='center', va='center')
+                # ax.text(end_point_shifted_cartesian[0], end_point_shifted_cartesian[1], '-', fontsize=12, ha='center', va='center')
                 
                 # theta1 = np.arctan2(start_point_shifted_cartesian[1], start_point_shifted_cartesian[0])
                 # theta2 = np.arctan2(end_point_shifted_cartesian[1], end_point_shifted_cartesian[0])
