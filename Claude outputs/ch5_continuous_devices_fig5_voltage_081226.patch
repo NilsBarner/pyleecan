@@ -1,0 +1,394 @@
+diff --git a/experiments/thesis/ch5/electrical_powertrain/component_trends_exec.py b/experiments/thesis/ch5/electrical_powertrain/component_trends_exec.py
+index 1868093..491fe85 100644
+--- a/experiments/thesis/ch5/electrical_powertrain/component_trends_exec.py
++++ b/experiments/thesis/ch5/electrical_powertrain/component_trends_exec.py
+@@ -73,6 +73,12 @@ SAVE_DIR = os.getcwd()
+ SIC_COND_FACTOR = 1.406
+ SIC_SW_FACTOR = 0.146
+ 
++# --- device counts (NILS/Claude 08.12.2026) -----------------------------------
++# False = catalogue modules, ceil() device counts (zig-zags); True = devices rated
++# to be fully utilised (smooth; see the NOTE ON MODEL FIDELITY at the top of
++# converter_model.py). Default follows EP_CONTINUOUS_DEVICES, like the models.
++CONTINUOUS_DEVICES = os.environ.get('EP_CONTINUOUS_DEVICES', '0') == '1'
++
+ # --- Figure 1: converter ------------------------------------------------------
+ # One fuel-cell module is the smallest repeating element of the powertrain: it
+ # produces P_MODULE at U_IN_MODULE and feeds exactly one converter, so power is
+@@ -209,6 +215,7 @@ def _set_tech(cls, sic):
+ def _conv_point(U_out, f_sw, sic):
+     CONVI = _set_tech(ConverterInputs, sic)
+     CONVI.f_sw = f_sw
++    CONVI.continuous_devices = CONTINUOUS_DEVICES   # NILS/Claude 08.12.2026
+     e_in = ElectricalState().set_U_I(CONV['U_in'], None)
+     e_out = ElectricalState().set_U_P(U_out, CONV['P'])
+     M = ConverterModel()
+@@ -220,6 +227,7 @@ def _conv_point(U_out, f_sw, sic):
+ def _inv_point(U_in, f_SW, P, sic):
+     INVI = _set_tech(InverterInputs, sic)
+     INVI.f_SW_cont = f_SW
++    INVI.continuous_devices = CONTINUOUS_DEVICES    # NILS/Claude 08.12.2026
+     INVI.f_SW_ref = INV['f_SW_ref']
+     e_in = ElectricalState().set_U_I(U_in, None)
+     e_out = ElectricalState().set_U_P(INV['U_out'], P)
+diff --git a/experiments/thesis/ch5/electrical_powertrain/run_fig5_sweeps.py b/experiments/thesis/ch5/electrical_powertrain/run_fig5_sweeps.py
+index efb8020..7180101 100644
+--- a/experiments/thesis/ch5/electrical_powertrain/run_fig5_sweeps.py
++++ b/experiments/thesis/ch5/electrical_powertrain/run_fig5_sweeps.py
+@@ -32,6 +32,11 @@ excluded), the same sum fig5 plots.
+ SETTINGS
+   QUICK   smoke test (3 voltages in stage B)
+   ONLY    subset of CONFIGS by index, e.g. [0]
++  CONTINUOUS_DEVICES  True = power-electronic device counts sized to be fully
++          utilised (no ceil(), smooth curves; see converter_model.py); files get
++          the suffix '_cont' so the discrete results are kept. (Claude 08.12.2026)
++  VOLTAGE_ONLY        True = stages A and B only (enough for the reduced 2 x 3
++          voltage-only figure, fig5_powertrain_tradeoffs.VOLTAGE_ONLY).
+   A220_E  2 = stand-in for the planned 4-propulsor A220 analysis. 4 needs
+           motor designs for (N_prop, m) = (4, m) first -- see the note at CONFIGS.
+ 
+@@ -54,6 +59,8 @@ QUICK = False
+ ONLY = None
+ V_START = 3000.0      # [V] stage A
+ A220_E = 2            # stand-in; see below
++CONTINUOUS_DEVICES = False   # Claude 08.12.2026: True -> EP_CONTINUOUS_DEVICES = '1', tags + '_cont'
++VOLTAGE_ONLY = False         # Claude 08.12.2026: True -> skip stage C (speed sweep at V_opt)
+ 
+ ATR = dict(EP_AC_TYPE='ATR72', EP_COOLANT_STATE='gaseous', EP_M_PER_PROP='None')
+ A220 = dict(EP_AC_TYPE='A220', EP_COOLANT_STATE='liquid', EP_M_PER_PROP='2')
+@@ -75,7 +82,7 @@ MASS_KEYS = ['m_conv', 'm_cb', 'm_cab', 'm_bus', 'm_inv', 'm_spmsm', 'm_gb']
+ 
+ 
+ def tag(stage, ac_env, integ, E):
+-    return f"fig5_{stage}_{ac_env['EP_AC_TYPE']}_{integ}_E{E}"
++    return f"fig5_{stage}_{ac_env['EP_AC_TYPE']}_{integ}_E{E}" + ('_cont' if CONTINUOUS_DEVICES else '')
+ 
+ 
+ def total_mass(stage_tag):
+@@ -100,7 +107,8 @@ def main():
+     for i, (label, ac, integ, E) in enumerate(CONFIGS):
+         if ONLY is not None and i not in ONLY:
+             continue
+-        base = {**ac, 'EP_INTEGRATION': integ, 'EP_N_FCS': str(E)}
++        base = {**ac, 'EP_INTEGRATION': integ, 'EP_N_FCS': str(E),
++                'EP_CONTINUOUS_DEVICES': '1' if CONTINUOUS_DEVICES else '0'}   # Claude 08.12.2026
+         name = f'{label} E={E}'
+         tA, tB, tC = (tag(s, ac, integ, E) for s in 'ABC')
+         ok = RTS.run_one(f'{name} A: speed @ {V_START / 1e3:g} kV',
+@@ -114,6 +122,8 @@ def main():
+         if not ok:
+             rows.append((name, n_opt, None, None)); continue
+         V_opt = argmin_x(tB)
++        if VOLTAGE_ONLY:                                    # Claude 08.12.2026
++            rows.append((name, n_opt, V_opt, None)); continue
+         ok = RTS.run_one(f'{name} C: speed @ {V_opt / 1e3:.2f} kV',
+                          {**base, 'EP_SWEEP_X': 'omm', 'EP_OMM_ON_DESIGN': '1',
+                           'EP_VDC_BASELINE': repr(V_opt), 'EP_TAG': tC})[1]
+diff --git a/experiments/thesis/ch5/electrical_powertrain/thesis_figures/fig5_powertrain_tradeoffs.py b/experiments/thesis/ch5/electrical_powertrain/thesis_figures/fig5_powertrain_tradeoffs.py
+index 71fc5ca..7ba5d87 100644
+--- a/experiments/thesis/ch5/electrical_powertrain/thesis_figures/fig5_powertrain_tradeoffs.py
++++ b/experiments/thesis/ch5/electrical_powertrain/thesis_figures/fig5_powertrain_tradeoffs.py
+@@ -19,6 +19,15 @@ Row 3  specific power [kW/kg] vs efficiency [-] of the electrical powertrain:
+          right: legend.
+ Markers: the mass-optimal voltage / speed (= the maximum specific power in row 3).
+ 
++VOLTAGE_ONLY = True (Claude 08.12.2026): reduced 2 x 3 version with panels (a)-(c)
++of row 1 and the voltage trade (g), relabelled (a)-(d); the configuration and
++component legends are merged into one legend spanning the two lower-right panels.
++Needs only the stage-B files (run_fig5_sweeps.VOLTAGE_ONLY = True).
++CONTINUOUS_DEVICES = True reads the '_cont' files written by run_fig5_sweeps with
++CONTINUOUS_DEVICES = True (power-electronic device counts sized to be fully
++utilised, i.e. no ceil() zig-zags; see converter_model.py) and appends '_cont' to
++the output name.
++
+ ONE MASS DEFINITION THROUGHOUT. Electrical powertrain = converters + circuit
+ breakers + cables + bus bars + inverters + motors + gearboxes (fuel-cell modules
+ and propulsors excluded). In rows 1-2 the y-axis does NOT start at zero: it starts
+@@ -36,7 +45,7 @@ Input: data/sweeps/fig5_{B,C}_<ac>_<integration>_E<E>.npz written by
+ ../run_fig5_sweeps.py (B = voltage sweep at n_opt, C = speed sweep at V_opt).
+ Missing files are skipped with a warning.
+ 
+-Saves thesis_fig5_powertrain_tradeoffs.png/.svg in this folder
++Saves thesis_fig5_powertrain_tradeoffs[_voltage][_cont].png/.svg in this folder
+ (fig2_spmsm_fronts.save, all texts at 20 pt).
+ 
+ Created by Claude on 08.12.2026 for Nils.
+@@ -65,6 +74,9 @@ BAND_ALPHA = 0.5             # pseudo-alpha (opaque colours blended with white)
+ SHOW_FIXED = True            # second title line: the fixed speed (row 1) / voltage (row 2)
+ ARROWS = True                # row 3: arrow along increasing voltage / speed
+ Y_PAD = 0.06                 # rows 1-2: headroom above the highest line, fraction of the span
++VOLTAGE_ONLY = False         # Claude 08.12.2026: True = 2 x 3 figure, panels (a)-(c) + (g) only
++CONTINUOUS_DEVICES = False   # Claude 08.12.2026: True = '_cont' sweep files (smooth device counts)
++FIGSIZE_V = (14, 10.5)       # figure size of the VOLTAGE_ONLY version
+ 
+ # Components: key -> (label, colour). Inverters appear in both rows with one colour.
+ COMP = {
+@@ -117,7 +129,7 @@ def load(stage, cfg):
+     if key in _cache:
+         return _cache[key]
+     ac, integ, E = cfg
+-    p = SWEEP_DIR / f'fig5_{stage}_{ac}_{integ}_E{E}.npz'
++    p = SWEEP_DIR / f"fig5_{stage}_{ac}_{integ}_E{E}{'_cont' if CONTINUOUS_DEVICES else ''}.npz"
+     if not p.exists():
+         print(f'[Fig5] WARNING: {p.name} not found -- run ../run_fig5_sweeps.py; skipped')
+         _cache[key] = None
+@@ -236,6 +248,8 @@ def _arrow(ax, d, label, i0, i1):
+ 
+ def row3(ax_v, ax_n):
+     for ax, cfgs, stage in ((ax_v, ROW3_V, 'B'), (ax_n, ROW3_N, 'C')):
++        if ax is None:                     # Claude 08.12.2026: VOLTAGE_ONLY has no speed trade
++            continue
+         first = None
+         for cfg in cfgs:
+             d = load(stage, cfg)
+@@ -275,6 +289,20 @@ def legend_panel(ax, fig):
+                handlelength=2.2, handletextpad=0.5, columnspacing=1.5)
+ 
+ 
++def legend_panel_voltage(ax):
++    """VOLTAGE_ONLY (Claude 08.12.2026): one legend in the merged two lower-right panels --
++    configuration line styles (left column) and the voltage-dependent bands (right column)."""
++    ax.set_axis_off()
++    hl = [Line2D([0], [0], color=s['c'], ls=s['ls'], lw=2.5, marker=s['mk'], mec='k', mew=0.8, ms=10,
++                 label=s['lab']) for s in STY.values()]
++    hc = [Patch(facecolor=light(COMP[k][1], BAND_ALPHA), edgecolor='none', label=COMP[k][0])
++          for k in V_BANDS[::-1]]          # top band first, as stacked in the panels
++    hl += [Line2D([], [], ls='', label='')] * (len(hc) - len(hl))   # pad so each kind fills one column
++    hc += [Line2D([], [], ls='', label='')] * (len(hl) - len(hc))
++    ax.legend(handles=hl + hc, loc='center', ncols=2, frameon=False,
++              handlelength=2.2, handletextpad=0.5, columnspacing=2.5)
++
++
+ def report():
+     print()
+     print('=' * 120)
+@@ -285,7 +313,7 @@ def report():
+           f"{'[kW/kg]':>7} {'[-]':>7} {'[-]':>11}")
+     print('-' * 120)
+     for cfg, s in STY.items():
+-        b, c = load('B', cfg), load('C', cfg)
++        b, c = load('B', cfg), (None if VOLTAGE_ONLY else load('C', cfg))   # Claude 08.12.2026
+         if b is None:
+             continue
+         i = b['iopt']
+@@ -298,7 +326,25 @@ def report():
+     print('M(B) and M(C) must agree (same design point seen from rows 1 and 2); floor1 / floor2 = y-axis floors.')
+ 
+ 
++def main_voltage():
++    """Claude 08.12.2026: 2 x 3 -- row 1 as in main(), then the voltage trade and one merged legend."""
++    fig = plt.figure(figsize=FIGSIZE_V, layout='none')
++    gs = fig.add_gridspec(2, 3, left=0.08, right=0.98, top=0.91, bottom=0.08, hspace=0.62, wspace=0.32)
++    ax = [fig.add_subplot(gs[0, c]) for c in range(3)] + [fig.add_subplot(gs[1, 0])]
++    row1(ax[:3])
++    row3(ax[3], None)
++    legend_panel_voltage(fig.add_subplot(gs[1, 1:]))
++    titles = [a.get_title() for a in ax[:3]] + ['Voltage trade']
++    for k, (a, t) in enumerate(zip(ax, titles)):
++        a.set_title(f'({"abcd"[k]}) {t}', pad=12)
++    report()
++    F2.save(fig, 'thesis_fig5_powertrain_tradeoffs_voltage' + ('_cont' if CONTINUOUS_DEVICES else ''))
++    plt.show()
++
++
+ def main():
++    if VOLTAGE_ONLY:                       # Claude 08.12.2026
++        return main_voltage()
+     fig = plt.figure(figsize=FIGSIZE, layout='none')
+     gs = fig.add_gridspec(3, 3, left=0.08, right=0.98, top=GRID_TOP, bottom=0.05, hspace=0.62, wspace=0.32)
+     ax = [[fig.add_subplot(gs[r, c]) for c in range(3)] for r in range(3)]
+@@ -318,7 +364,7 @@ def main():
+             a.set_title(f'({letters[k]}) {t}', pad=12)
+             k += 1
+     report()
+-    F2.save(fig, 'thesis_fig5_powertrain_tradeoffs')
++    F2.save(fig, 'thesis_fig5_powertrain_tradeoffs' + ('_cont' if CONTINUOUS_DEVICES else ''))
+     plt.show()
+ 
+ 
+diff --git a/flydrogen/components/power_transmission/circuit_breaker_model.py b/flydrogen/components/power_transmission/circuit_breaker_model.py
+index cc3be35..e4eaa85 100644
+--- a/flydrogen/components/power_transmission/circuit_breaker_model.py
++++ b/flydrogen/components/power_transmission/circuit_breaker_model.py
+@@ -8,6 +8,10 @@ import numpy as np
+ import matplotlib.pyplot as plt
+ from pydantic.dataclasses import dataclass
+ 
++# NILS/Claude 08.12.2026: shared discrete/continuous device-count switch (see the
++# NOTE ON MODEL FIDELITY at the top of converter_model.py)
++from flydrogen.components.power_transmission.converter_model import device_count, CONTINUOUS_DEVICES
++
+ 
+ @dataclass(frozen=False, slots=False)
+ class CircuitBreakerInputs:
+@@ -19,6 +23,9 @@ class CircuitBreakerInputs:
+ 
+     # ── Redundancy factor — Eq. 3.84 / Section 3.4 ───────────────────────────
+     n_R: float = 2
++    
++    # ── Device-count model — NILS/Claude 08.12.2026, see converter_model.py ──
++    continuous_devices: bool = CONTINUOUS_DEVICES
+ 
+     # ── Fault current multiplier — Table 3.11 ────────────────────────────────
+     # For a converter/protection device the multiplier is 2 [37].
+@@ -84,8 +91,9 @@ class CircuitBreakerSizing:
+         #   n_series   = ceil( U_design / ( U_PS,max * K_S ) )
+         # The parallel branch carries the fault-current multiplier k_FCM and
+         # redundancy n_R; the series branch de-rates the blocking voltage by K_S.
+-        self.n_ps_parallel = np.ceil(I_design * CB.k_FCM / CB.I_PS_max) * CB.n_R
+-        self.n_ps_series   = np.ceil(U / (CB.U_PS_max * CB.K_S))
++        # NILS/Claude 08.12.2026: np.ceil -> device_count (continuous option, see converter_model.py)
++        self.n_ps_parallel = device_count(I_design * CB.k_FCM / CB.I_PS_max, CB.continuous_devices) * CB.n_R
++        self.n_ps_series   = device_count(U / (CB.U_PS_max * CB.K_S), CB.continuous_devices)
+ 
+         # ── Per-switch operating current ──────────────────────────────────────
+         # In normal operation the current is shared across the installed
+diff --git a/flydrogen/components/power_transmission/converter_model.py b/flydrogen/components/power_transmission/converter_model.py
+index 53be433..ef76d5e 100644
+--- a/flydrogen/components/power_transmission/converter_model.py
++++ b/flydrogen/components/power_transmission/converter_model.py
+@@ -1,3 +1,4 @@
++import os
+ import sys
+ import numpy as np
+ import matplotlib.pyplot as plt
+@@ -6,6 +7,56 @@ from pydantic.dataclasses import dataclass, Field
+ from flydrogen.methods import ElectricalState
+ 
+ 
++# =============================================================================
++# NILS/Claude 08.12.2026: DISCRETE vs CONTINUOUS DEVICE COUNTS
++#
++# NOTE ON MODEL FIDELITY. Eqs. 3.45 (converter), 3.74 (inverter) and 3.84
++# (circuit breaker) size the semiconductor arrays as ceil(x) devices of ONE
++# catalogue module (Table 3.6: 1200 V / 1800 A), where x = design current (or
++# voltage) / device rating. The ceil() is what makes mass and loss jump every
++# time x crosses an integer -- the zig-zags of the voltage sweeps -- and it
++# represents a commercially-available discretisation, not the physics: between
++# two jumps the installed silicon is under-utilised.
++#
++# With `continuous_devices = True` the count is x itself. This is NOT a fit or a
++# smoothing of the discrete result; it is the same set of equations applied to
++# a device whose rating is chosen to be fully utilised. Replacing a fractional
++# count x by N = ceil(x) devices of a custom module whose rating is scaled by
++# a = x / N, with the device parameters scaled linearly with that rating --
++#   current rating (die area)  : I_ref, E_ref, mass ~ a,  r_on ~ 1/a,  U_0 fixed
++#   voltage rating (drift layer): U_ref, E_ref, U_0, r_on, mass ~ a
++#   (converter only) branch inductor DCR ~ 1/a, as each of the N branches
++#   carries a fraction a of a reference branch's current
++# -- gives exactly the losses and mass that Eqs. 3.46-3.50/3.67, 3.75-3.82 and
++# 3.85 return for the fractional count x (each total is n * f(I/n, U/n) with f
++# homogeneous of degree one in that scaling). Consequently:
++#   * the continuous curve COINCIDES with the discrete one wherever every
++#     ceil() argument is an integer (100 % utilisation), and lies on or below
++#     it in mass elsewhere;
++#   * it is the limit of the discrete model for an ever finer catalogue:
++#     d * ceil(x / d) -> x as the rating step d -> 0.
++# Caveats: (i) linear voltage scaling of the on-state parameters is
++# conservative for SiC below the 1200 V reference (unipolar R_on,sp grows
++# roughly as V_BR**2-2.5, i.e. falls faster than linearly when derated);
++# (ii) module packaging (base plate, terminals) does not shrink with rating,
++# so small fractional counts are optimistic in mass; (iii) redundancy (n_R),
++# the fault-current multiplier (k_FCM) and the voltage derating (K_S) are kept
++# exactly as in the discrete model -- redundancy is a genuine integer.
++#
++# The default is read from the environment variable EP_CONTINUOUS_DEVICES
++# ('1' = continuous) at import, so the sweep drivers can switch it per process
++# without editing this file; it can also be set per instance via the
++# `continuous_devices` field of ConverterInputs / InverterInputs /
++# CircuitBreakerInputs. Default: discrete, i.e. unchanged behaviour.
++# =============================================================================
++CONTINUOUS_DEVICES = os.environ.get('EP_CONTINUOUS_DEVICES', '0') == '1'
++
++
++def device_count(x, continuous):
++    """Devices needed for `x` device ratings: ceil(x) (catalogue) or x (rated to fit)."""
++    return x if continuous else np.ceil(x)
++
++
+ @dataclass(frozen=False, slots=False)
+ class ConverterInputs:
+     
+@@ -46,6 +97,9 @@ class ConverterInputs:
+     # ── Redundancy factor ─────────────────────────────────────────────────────────
+     n_R: float = 2
+     
++    # ── Device-count model (NILS/Claude 08.12.2026, see note at top of file) ─────
++    continuous_devices: bool = CONTINUOUS_DEVICES
++    
+     # ── Baseline IGBT/diode parameters — Table 3.6 ───────────────────────────────
+     U_CE0: float = 0.8      # IGBT threshold voltage [V]
+     r_CE: float = 1.8e-3   # IGBT on-state resistance [Ω]
+@@ -198,11 +252,13 @@ class ConverterSizing:
+         
+                 # ── Switch/diode counts — Eq. 3.45 ───────────────────────────────
+                 # Derived on the first pass, then held fixed by the outer loop.
++                # NILS/Claude 08.12.2026: np.ceil -> device_count (see top of file)
++                cont = CONV.continuous_devices
+                 if counts is None:
+-                    counts = (np.ceil(I_ps_total / CONV.I_C_max) * CONV.n_R,
+-                              np.ceil(U_ps_total / CONV.U_CE_max),
+-                              np.ceil(I_d_total  / CONV.I_D_max) * CONV.n_R,
+-                              np.ceil(U_d_total  / CONV.U_D_max))
++                    counts = (device_count(I_ps_total / CONV.I_C_max, cont) * CONV.n_R,
++                              device_count(U_ps_total / CONV.U_CE_max, cont),
++                              device_count(I_d_total  / CONV.I_D_max, cont) * CONV.n_R,
++                              device_count(U_d_total  / CONV.U_D_max, cont))
+                 (self.n_ps_parallel, self.n_ps_series,
+                  self.n_d_parallel,  self.n_d_series) = counts
+         
+@@ -308,11 +364,14 @@ class ConverterSizing:
+                 self.eta     = rf * eta_new + (1.0 - rf) * self.eta
+ 
+             # ── Re-size the device counts on the converged operating point ──────
+-            required = (np.ceil(I_ps_total / CONV.I_C_max) * CONV.n_R,
+-                        np.ceil(U_ps_total / CONV.U_CE_max),
+-                        np.ceil(I_d_total  / CONV.I_D_max) * CONV.n_R,
+-                        np.ceil(U_d_total  / CONV.U_D_max))
+-            if all(r <= c for r, c in zip(required, counts)):
++            required = (device_count(I_ps_total / CONV.I_C_max, cont) * CONV.n_R,
++                        device_count(U_ps_total / CONV.U_CE_max, cont),
++                        device_count(I_d_total  / CONV.I_D_max, cont) * CONV.n_R,
++                        device_count(U_d_total  / CONV.U_D_max, cont))
++            # NILS/Claude 08.12.2026: relative tolerance so that CONTINUOUS counts,
++            # which approach the fixed point n = x(eta(n)) from below in ever smaller
++            # steps, terminate; integer counts are unaffected (exact comparison).
++            if all(r <= c * (1 + 1e-9) for r, c in zip(required, counts)):
+                 break
+             counts = tuple(max(r, c) for r, c in zip(required, counts))
+ 
+diff --git a/flydrogen/components/power_transmission/inverter_model.py b/flydrogen/components/power_transmission/inverter_model.py
+index 39a2751..5fe4cfa 100644
+--- a/flydrogen/components/power_transmission/inverter_model.py
++++ b/flydrogen/components/power_transmission/inverter_model.py
+@@ -4,6 +4,9 @@ import matplotlib.pyplot as plt
+ from pydantic.dataclasses import dataclass, Field
+ 
+ from flydrogen.methods import ElectricalState
++# NILS/Claude 08.12.2026: shared discrete/continuous device-count switch (see the
++# NOTE ON MODEL FIDELITY at the top of converter_model.py)
++from flydrogen.components.power_transmission.converter_model import device_count, CONTINUOUS_DEVICES
+ 
+ 
+ # =============================================================================
+@@ -74,6 +77,8 @@ class InverterInputs:
+     
+     f_SW_cont: float = 10e3
+     
++    continuous_devices: bool = CONTINUOUS_DEVICES   # NILS/Claude 08.12.2026: see converter_model.py
++    
+     # ── DC-link capacitor / switching-frequency mass path ────────────────────
+     # NILS/Claude 03.09.2026. A voltage-source inverter has no DC-side inductor,
+     # so the converter's dominant frequency-dependent mass (L ~ 1/f_sw, hence
+@@ -144,8 +149,9 @@ class InverterSizing:
+         self.P_out = electric_out.P
+         
+         I_hat = self.P_out / (INV.eta_mot * U_out * np.sqrt(3) * INV.cos_phi) * np.sqrt(2)  # (3.73)
+-        self.n_parallel = np.ceil(I_hat / INV.I_ref) * 2  # (3.74)
+-        self.n_series = np.ceil(U_in / INV.U_ref)  # (3.74)
++        # NILS/Claude 08.12.2026: np.ceil -> device_count (continuous option, see converter_model.py)
++        self.n_parallel = device_count(I_hat / INV.I_ref, INV.continuous_devices) * 2  # (3.74)
++        self.n_series = device_count(U_in / INV.U_ref, INV.continuous_devices)  # (3.74)
+         theta = 2 * np.sqrt(3) / 3 * U_out / U_in  # (3.76)
+         P_cond_ps = (1 / (2 * np.pi) + theta * INV.cos_phi / 8) * I_hat / self.n_parallel * INV.U_CE0 + (1/8 + theta * INV.cos_phi / (3 * np.pi)) * (I_hat / self.n_parallel)**2 * INV.R_CE  # (3.75)
+         P_sw_ps = INV.E_Tr * I_hat / (self.n_parallel * INV.I_ref) * (U_in / (self.n_series * INV.U_CEref))**INV.K_V_PS * INV.f_SW_cont  # (3.77)
